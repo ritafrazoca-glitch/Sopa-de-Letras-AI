@@ -10,6 +10,19 @@ import confetti from 'canvas-confetti';
 
 // --- Constants & Types ---
 
+interface Cell {
+  char: string;
+  row: number;
+  col: number;
+  isFound: boolean;
+}
+
+interface Selection {
+  start: { row: number; col: number };
+  end: { row: number; col: number };
+  cells: { row: number; col: number }[];
+}
+
 const QUESTIONS = [
   { id: 1, q: "Qual é o conceito recente de IA em que os sistemas tomam decisões e agem de forma autónoma para atingir objetivos?", a: "AGENTICAI" },
   { id: 2, q: "Que cientista foi um dos pioneiros da inteligência artificial e trabalhou em conjunto com Herbert Simon?", a: "ALLENNEWELL" },
@@ -27,84 +40,44 @@ const QUESTIONS = [
   { id: 14, q: "Que matemático criou o teste que avalia se uma máquina consegue pensar como um humano?", a: "TURING" }
 ];
 
-const GRID_SIZE = 15;
-const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const GRID_ROWS = 20;
+const GRID_COLS = 22;
 
-type Cell = {
-  char: string;
-  row: number;
-  col: number;
-  isFound: boolean;
-  wordId?: number;
-};
-
-type Selection = {
-  start: { row: number; col: number };
-  end: { row: number; col: number };
-  cells: { row: number; col: number }[];
-};
+const STATIC_GRID_DATA = [
+  "SIRARMZCUCPEMACHINACAB",
+  "ARIWITAAFIPYKSNIMCEAEC",
+  "FFOFURICUCPHAPNILLAGLV",
+  "OROBDFTCHEAZRHNGENGEIM",
+  "ASMZOPIARIREPSOLOKNNZA",
+  "AZRSKTCUCPNNMAKSFOFTAC",
+  "UCPHANICYMXEARVPBARSHH",
+  "MACHINUCPHAXLRGEEFEGRI",
+  "TLLEWENASOFIPEEESROMEI",
+  "CREPSJOHNMYCHMACJLCTCI",
+  "YNORTPECREPSAEZROFIEON",
+  "ALPHAXHERCYMGAZRNUAHGE",
+  "TYSTRAETSSTDOTPEHIBNGT",
+  "SAPIAROBOTETCZEAYANRNR",
+  "AEEMLSEWENPHAXRYWEIGIO",
+  "DHEFOFXYHTRACCMNHOJRRB",
+  "UBCYMACHINNEFYHTRARTUH",
+  "AGENTICAIWAREBOTZREZTB",
+  "BFKMLUISLLEWENNELLAYEO",
+  "DEEPLEARNINGWERCYMGUTO"
+];
 
 // --- Helper Functions ---
 
-const generateGrid = (words: string[]) => {
-  const grid: (string | null)[][] = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(null));
-  const placedWords: { word: string; cells: { row: number; col: number }[] }[] = [];
-
-  const directions = [
-    [0, 1],   // Horizontal
-    [1, 0],   // Vertical
-    [1, 1],   // Diagonal Down-Right
-    [0, -1],  // Horizontal Backwards
-    [-1, 0],  // Vertical Backwards
-    [-1, -1], // Diagonal Up-Left
-    [1, -1],  // Diagonal Down-Left
-    [-1, 1],  // Diagonal Up-Right
-  ];
-
-  words.forEach((word) => {
-    let placed = false;
-    let attempts = 0;
-    while (!placed && attempts < 100) {
-      const dir = directions[Math.floor(Math.random() * directions.length)];
-      const startRow = Math.floor(Math.random() * GRID_SIZE);
-      const startCol = Math.floor(Math.random() * GRID_SIZE);
-
-      const cells: { row: number; col: number }[] = [];
-      let canPlace = true;
-
-      for (let i = 0; i < word.length; i++) {
-        const r = startRow + dir[0] * i;
-        const c = startCol + dir[1] * i;
-
-        if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE || (grid[r][c] !== null && grid[r][c] !== word[i])) {
-          canPlace = false;
-          break;
-        }
-        cells.push({ row: r, col: c });
-      }
-
-      if (canPlace) {
-        cells.forEach((cell, i) => {
-          grid[cell.row][cell.col] = word[i];
-        });
-        placedWords.push({ word, cells });
-        placed = true;
-      }
-      attempts++;
-    }
-  });
-
-  // Fill remaining
-  const finalGrid: Cell[][] = grid.map((row, r) =>
-    row.map((char, c) => ({
-      char: char || LETTERS[Math.floor(Math.random() * LETTERS.length)],
+const getStaticGrid = () => {
+  const grid: Cell[][] = STATIC_GRID_DATA.map((row, r) =>
+    row.split('').map((char, c) => ({
+      char,
       row: r,
       col: c,
       isFound: false,
     }))
   );
-
-  return { grid: finalGrid, placedWords };
+  return grid;
 };
 
 // --- Components ---
@@ -113,7 +86,6 @@ export default function App() {
   const [gameState, setGameState] = useState<{
     grid: Cell[][];
     foundWords: string[];
-    placedWords: { word: string; cells: { row: number; col: number }[] }[];
   } | null>(null);
 
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -121,9 +93,8 @@ export default function App() {
   const [message, setMessage] = useState<string | null>(null);
 
   const initGame = useCallback(() => {
-    const words = QUESTIONS.map(q => q.a);
-    const { grid, placedWords } = generateGrid(words);
-    setGameState({ grid, foundWords: [], placedWords });
+    const grid = getStaticGrid();
+    setGameState({ grid, foundWords: [] });
     setSelection(null);
     setMessage(null);
   }, []);
@@ -151,7 +122,12 @@ export default function App() {
 
     const cells = [];
     for (let i = 0; i <= steps; i++) {
-      cells.push({ row: start.row + stepR * i, col: start.col + stepC * i });
+      const r = start.row + stepR * i;
+      const c = start.col + stepC * i;
+      // Safety check for grid boundaries
+      if (r >= 0 && r < GRID_ROWS && c >= 0 && c < GRID_COLS) {
+        cells.push({ row: r, col: c });
+      }
     }
     return cells;
   };
@@ -178,7 +154,7 @@ export default function App() {
     const selectedWord = selection.cells.map(c => gameState.grid[c.row][c.col].char).join('');
     const reversedWord = selectedWord.split('').reverse().join('');
 
-    const foundWord = QUESTIONS.find(q => (q.a === selectedWord || q.a === reversedWord) && !gameState.foundWords.includes(q.a));
+    const foundWord = QUESTIONS.find(q => (q.a.toUpperCase() === selectedWord || q.a.toUpperCase() === reversedWord) && !gameState.foundWords.includes(q.a));
 
     if (foundWord) {
       const newFoundWords = [...gameState.foundWords, foundWord.a];
@@ -242,12 +218,15 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
+      <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
         {/* Grid Section */}
-        <section className="lg:col-span-7 select-none">
+        <section className="lg:col-span-8 select-none">
           <div 
-            className="grid gap-1 p-2 bg-white rounded-none shadow-2xl shadow-nova-blue/10 border-2 border-nova-black"
-            style={{ gridTemplateColumns: `repeat(${GRID_SIZE}, minmax(0, 1fr))` }}
+            className="grid bg-nova-black rounded-none shadow-2xl shadow-nova-blue/10 border-2 border-nova-black overflow-hidden"
+            style={{ 
+              gridTemplateColumns: `repeat(${GRID_COLS}, minmax(0, 1fr))`,
+              gridTemplateRows: `repeat(${GRID_ROWS}, minmax(0, 1fr))`
+            }}
             onMouseLeave={handleMouseUp}
           >
             {gameState.grid.map((row, r) => (
@@ -258,9 +237,12 @@ export default function App() {
                   onMouseEnter={() => handleMouseEnter(r, c)}
                   onMouseUp={handleMouseUp}
                   className={`
-                    aspect-square flex items-center justify-center text-sm md:text-base font-mono font-black rounded-none cursor-pointer transition-all duration-150
-                    ${cell.isFound ? 'bg-nova-green text-white' : ''}
-                    ${isCellSelected(r, c) ? 'bg-nova-blue text-white scale-105 z-10' : ''}
+                    aspect-square flex items-center justify-center text-[10px] sm:text-xs md:text-sm font-mono font-black rounded-none cursor-pointer transition-all duration-150 bg-white
+                    border-r border-b border-nova-black/20
+                    ${c === GRID_COLS - 1 ? 'border-r-0' : ''}
+                    ${r === GRID_ROWS - 1 ? 'border-b-0' : ''}
+                    ${cell.isFound ? '!bg-nova-green text-white !border-nova-green/30' : ''}
+                    ${isCellSelected(r, c) ? '!bg-nova-blue text-white scale-110 z-10 !border-nova-blue/30' : ''}
                     ${!cell.isFound && !isCellSelected(r, c) ? 'hover:bg-nova-green/10' : ''}
                   `}
                 >
@@ -286,7 +268,7 @@ export default function App() {
         </section>
 
         {/* Questions Section */}
-        <section className="lg:col-span-5 space-y-6">
+        <section className="lg:col-span-4 space-y-6">
           <div className="bg-white rounded-none p-8 border-2 border-nova-black shadow-lg">
             <h2 className="text-2xl font-black uppercase tracking-tight mb-6 flex items-center gap-2">
               <HelpCircle size={24} className="text-nova-green" />
