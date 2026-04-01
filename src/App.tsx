@@ -103,6 +103,18 @@ export default function App() {
     initGame();
   }, [initGame]);
 
+  // Global click listener to clear selection when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (gridRef.current && !gridRef.current.contains(e.target as Node)) {
+        setSelection(null);
+      }
+    };
+
+    window.addEventListener('mousedown', handleClickOutside);
+    return () => window.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const getCellsBetween = (start: { row: number; col: number }, end: { row: number; col: number }) => {
     const dr = end.row - start.row;
     const dc = end.col - start.col;
@@ -132,12 +144,29 @@ export default function App() {
     return cells;
   };
 
-  const handleMouseDown = (row: number, col: number) => {
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  const getCellFromCoords = (x: number, y: number) => {
+    if (!gridRef.current) return null;
+    const rect = gridRef.current.getBoundingClientRect();
+    const cellWidth = rect.width / GRID_COLS;
+    const cellHeight = rect.height / GRID_ROWS;
+    
+    const col = Math.floor((x - rect.left) / cellWidth);
+    const row = Math.floor((y - rect.top) / cellHeight);
+    
+    if (row >= 0 && row < GRID_ROWS && col >= 0 && col < GRID_COLS) {
+      return { row, col };
+    }
+    return null;
+  };
+
+  const startSelection = (row: number, col: number) => {
     setIsSelecting(true);
     setSelection({ start: { row, col }, end: { row, col }, cells: [{ row, col }] });
   };
 
-  const handleMouseEnter = (row: number, col: number) => {
+  const updateSelection = (row: number, col: number) => {
     if (!isSelecting || !selection) return;
     const cells = getCellsBetween(selection.start, { row, col });
     if (cells) {
@@ -145,7 +174,7 @@ export default function App() {
     }
   };
 
-  const handleMouseUp = () => {
+  const endSelection = () => {
     if (!isSelecting || !selection || !gameState) {
       setIsSelecting(false);
       return;
@@ -154,19 +183,22 @@ export default function App() {
     const selectedWord = selection.cells.map(c => gameState.grid[c.row][c.col].char).join('');
     const reversedWord = selectedWord.split('').reverse().join('');
 
-    const foundWord = QUESTIONS.find(q => (q.a.toUpperCase() === selectedWord || q.a.toUpperCase() === reversedWord) && !gameState.foundWords.includes(q.a));
+    const foundWord = QUESTIONS.find(q => 
+      (q.a.toUpperCase() === selectedWord || q.a.toUpperCase() === reversedWord) && 
+      !gameState.foundWords.includes(q.a)
+    );
 
     if (foundWord) {
       const newFoundWords = [...gameState.foundWords, foundWord.a];
       const newGrid = [...gameState.grid];
       
-      // Mark cells as found
       selection.cells.forEach(c => {
         newGrid[c.row][c.col].isFound = true;
       });
 
       setGameState({ ...gameState, grid: newGrid, foundWords: newFoundWords });
       setMessage(`Encontraste: ${foundWord.a}!`);
+      setSelection(null); // Clear selection if valid
       
       if (newFoundWords.length === QUESTIONS.length) {
         confetti({
@@ -175,11 +207,45 @@ export default function App() {
           origin: { y: 0.6 }
         });
       }
+    } else {
+      // If not valid, we keep the selection visible but stop the "selecting" mode
+      // The user can then see the word and decide to click elsewhere to clear it
     }
 
     setIsSelecting(false);
-    setSelection(null);
     setTimeout(() => setMessage(null), 2000);
+  };
+
+  const handleMouseDown = (row: number, col: number) => {
+    startSelection(row, col);
+  };
+
+  const handleMouseEnter = (row: number, col: number) => {
+    updateSelection(row, col);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    const cell = getCellFromCoords(touch.clientX, touch.clientY);
+    if (cell) {
+      startSelection(cell.row, cell.col);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    const cell = getCellFromCoords(touch.clientX, touch.clientY);
+    if (cell) {
+      updateSelection(cell.row, cell.col);
+    }
+    // Prevent scrolling while selecting
+    if (isSelecting) {
+      e.preventDefault();
+    }
+  };
+
+  const handleTouchEnd = () => {
+    endSelection();
   };
 
   if (!gameState) return null;
@@ -222,12 +288,22 @@ export default function App() {
         {/* Grid Section */}
         <section className="lg:col-span-8 select-none">
           <div 
-            className="grid bg-nova-black rounded-none shadow-2xl shadow-nova-blue/10 border-2 border-nova-black overflow-hidden"
+            ref={gridRef}
+            className="grid bg-nova-black rounded-none shadow-2xl shadow-nova-blue/10 border-2 border-nova-black overflow-hidden touch-none"
             style={{ 
               gridTemplateColumns: `repeat(${GRID_COLS}, minmax(0, 1fr))`,
               gridTemplateRows: `repeat(${GRID_ROWS}, minmax(0, 1fr))`
             }}
-            onMouseLeave={handleMouseUp}
+            onMouseLeave={(e) => {
+              // Only end selection if we are actually selecting (dragging)
+              if (isSelecting) endSelection();
+            }}
+            onMouseUp={() => {
+              if (isSelecting) endSelection();
+            }}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
           >
             {gameState.grid.map((row, r) => (
               row.map((cell, c) => (
@@ -235,14 +311,13 @@ export default function App() {
                   key={`${r}-${c}`}
                   onMouseDown={() => handleMouseDown(r, c)}
                   onMouseEnter={() => handleMouseEnter(r, c)}
-                  onMouseUp={handleMouseUp}
                   className={`
                     aspect-square flex items-center justify-center text-[10px] sm:text-xs md:text-sm font-mono font-black rounded-none cursor-pointer transition-all duration-150 bg-white
                     border-r border-b border-nova-black/20
                     ${c === GRID_COLS - 1 ? 'border-r-0' : ''}
                     ${r === GRID_ROWS - 1 ? 'border-b-0' : ''}
                     ${cell.isFound ? '!bg-nova-green text-white !border-nova-green/30' : ''}
-                    ${isCellSelected(r, c) ? '!bg-nova-blue text-white scale-110 z-10 !border-nova-blue/30' : ''}
+                    ${isCellSelected(r, c) ? (isSelecting ? '!bg-nova-blue text-white scale-110 z-10 !border-nova-blue/30' : '!bg-gray-200 text-nova-black z-10') : ''}
                     ${!cell.isFound && !isCellSelected(r, c) ? 'hover:bg-nova-green/10' : ''}
                   `}
                 >
